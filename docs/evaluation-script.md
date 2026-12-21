@@ -39,8 +39,9 @@ python scripts\evaluate-mission.py
 python -m unittest discover -s tests -v
 ```
 
-## 4. 항목별 상세 답변 바로가기
-- [항목 1: 핵심 기능 동작](../evaluation/item1_features.md)
-- [항목 2: 설계 및 코드 구조](../evaluation/item2_structure.md)
-- [항목 3: 자료구조·알고리즘 원리](../evaluation/item3_algorithms.md)
-- [항목 4: 확장성·트레이드오프 심화](../evaluation/item4_advanced.md)
+## 4. 항목별 상세 답변 및 통합 스터디 가이드 바로가기
+- [📘 통합 스터디 가이드 (Git 원리 · Big-O · 꼬리질문 6선)](integrated-study-guide.md)
+- [항목 1: 핵심 기능 동작 (6문항 상세)](../evaluation/item1_features.md)
+- [항목 2: 설계 및 코드 구조 (5문항 상세)](../evaluation/item2_structure.md)
+- [항목 3: 자료구조·알고리즘 원리 (5문항 상세)](../evaluation/item3_algorithms.md)
+- [항목 4: 확장성·트레이드오프 심화 (4문항 상세)](../evaluation/item4_advanced.md)

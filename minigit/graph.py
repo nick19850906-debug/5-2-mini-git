@@ -7,7 +7,11 @@ from minigit.commit import Commit
 
 
 class CommitGraph:
-    """해시맵(dict)으로 커밋을 O(1) 조회하고 DAG 비순환 규칙을 보장하는 그래프."""
+    """해시맵(dict)으로 커밋을 O(1) 조회하고 이력 불변성과 DAG 비순환 규칙을 보장하는 그래프.
+
+    커밋은 생성 시점의 부모 해시와 메타데이터로 식별되는 불변(Immutable) 객체이므로
+    과거 커밋을 수정할 수 없고 과거 방향만 참조해 사이클이 불가능한 DAG 구조를 유지한다.
+    """
 
     def __init__(self) -> None:
         self.commits: Dict[str, Commit] = {}

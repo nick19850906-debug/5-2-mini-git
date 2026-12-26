@@ -59,7 +59,7 @@ quit
 | `main.py` | CLI 대화형 REPL 진입점 (`mini-git>`) |
 | `minigit/commit.py` | 커밋 5개 필수 필드 모델 + SHA-1 6자리 유일 해시 (`seq` + `nonce`) |
 | `minigit/graph.py` | `dict` 해시맵 `O(1)` 커밋 저장소 + 중복 해시·DAG 사이클 차단 |
-| `minigit/traversal.py` | 순수 함수 탐색 도구함 (`LOG` 위상 정렬 · `PATH` 무방향 BFS · `ANCESTORS` 부모 BFS) |
+| `minigit/traversal.py` | 공용 BFS 엔진(`bfs_traverse`)·진입차수 헬퍼(`_compute_in_degrees`) 기반 탐색 모듈 (`LOG` · `PATH` · `ANCESTORS`) |
 | `minigit/index.py` | 쓰기 시점 역색인 (`keyword_index`, `author_index`) 유지·검색 |
 | `minigit/sorting.py` | 직접 구현 정렬 3종 (`merge_sort`, `quick_sort`, `insertion_sort`) + 벤치마크 |
 | `minigit/diff.py` | `[보너스]` LCS 동적 계획법(DP) 기반 줄 단위 텍스트 비교 |
@@ -69,9 +69,10 @@ quit
 
 ## 🧠 핵심 원리 요약
 
-- **DAG 커밋 그래프:** 커밋은 과거 부모만 참조해 사이클이 없고, `MERGE` 커밋은 부모가 2개라 트리가 아닌 DAG입니다. 사이클이 생기면 ① `LOG` 위상 정렬 불가(`in_degree=0` 없음), ② `ANCESTORS` 무한 루프, ③ 부모 해시 포함 무결성 붕괴가 발생합니다.
-- **`LOG` (Kahn 위상 정렬):** `in_degree = 부모 수`가 0인 루트부터 꺼내며 자식 차수를 1씩 줄여 **부모가 항상 먼저** 출력됩니다. 동률 후보는 `(seq, hash)` 순으로 안정적으로 결정합니다.
-- **`PATH` · `ANCESTORS` (BFS):** `PATH`는 무방향 BFS(`O(V+E)`)로 브랜치 간 최단 경로를 찾으며, 최단 거리 동률 시 거리 레이어별 DP로 `hash1->hash2->...` 사전순 최소 경로를 선택하고 도달 불가 시 `No path`를 출력합니다. `ANCESTORS`는 부모 방향 BFS + `visited` 집합으로 머지 다이아몬드 중복 없이 가까운 조상부터 전부 출력합니다.
+- **DAG 커밋 그래프 & 이력 불변성(Immutability):** 커밋은 생성 시점의 부모 해시(`parents`)와 메타데이터를 묶어 SHA-1 해시를 계산하는 **불변(Immutable) 스냅샷**입니다. 과거 커밋은 수정할 수 없고 이미 존재하는 과거 부모만 참조하므로 순환(사이클)이 불가능하며, `MERGE` 커밋은 부모가 2개 이상이라 트리가 아닌 **DAG(방향 비순환 그래프)** 입니다. 만약 과거 커밋을 변경하면 해시가 바뀌어 후손 커밋과의 참조 무결성(이력 불변성)이 깨지고, 사이클이 생기면 ① `LOG` 위상 정렬 불가(`in_degree=0` 없음), ② `ANCESTORS` 무한 루프, ③ 해시 인과관계 모순이 발생합니다.
+- **탐색 로직 공통화 (`minigit/traversal.py`):** 큐·방문(`dist`)·거리 레벨 수집 로직을 공용 순수 함수 **`bfs_traverse(start_nodes, get_neighbors, stop_target)`** 로 추상화해 `PATH`(무방향 이웃 콜백)와 `ANCESTORS`(부모 방향 이웃 콜백)가 그대로 재사용하며, `LOG`는 공용 `_compute_in_degrees(graph)`로 진입차수를 계산합니다.
+- **`LOG` (Kahn 위상 정렬):** `in_degree = 부모 수`가 0인 루트부터 꺼내며 자식 차수를 1씩 줄여 **부모가 항상 먼저** 출력됩니다. 동률 후보는 `(seq, hash)` 오름차순으로 안정적으로 결정합니다.
+- **`PATH` · `ANCESTORS` (공용 BFS 재사용):** `PATH`는 무방향 `bfs_traverse`로 최단 거리(`O(V+E)`)를 구하고, 동률 시 거리 레이어별 DP로 `hash1->hash2->...` 사전순 최소 경로를 선택하며 도달 불가 시 `No path`를 출력합니다. `ANCESTORS`는 부모 방향 `bfs_traverse`로 머지 다이아몬드 중복 없이 가까운 조상부터 전부 출력합니다.
 - **`SEARCH` (역색인):** 커밋 추가 즉시(Write-time) 메시지를 공백 분리·소문자 정규화·중복 제거해 `keyword_index`와 `author_index`(소문자 정규화)에 등록합니다. 커밋 10,000건 기준 전체 순회 `O(N×L)` 대비 **`O(1+K)`** 로 즉시 조회합니다.
 
 ### 직접 구현 정렬 3종 & 실측 성능 (Python 3.12)

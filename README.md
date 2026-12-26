@@ -69,22 +69,23 @@ quit
 
 ## 🧠 핵심 원리 요약
 
-- **DAG 커밋 그래프 & 이력 불변성(Immutability):** 커밋은 생성 시점의 부모 해시(`parents`)와 메타데이터를 묶어 SHA-1 해시를 계산하는 **불변(Immutable) 스냅샷**입니다. 과거 커밋은 수정할 수 없고 이미 존재하는 과거 부모만 참조하므로 순환(사이클)이 불가능하며, `MERGE` 커밋은 부모가 2개 이상이라 트리가 아닌 **DAG(방향 비순환 그래프)** 입니다. 만약 과거 커밋을 변경하면 해시가 바뀌어 후손 커밋과의 참조 무결성(이력 불변성)이 깨지고, 사이클이 생기면 ① `LOG` 위상 정렬 불가(`in_degree=0` 없음), ② `ANCESTORS` 무한 루프, ③ 해시 인과관계 모순이 발생합니다.
-- **탐색 로직 공통화 (`minigit/traversal.py`):** 큐·방문(`dist`)·거리 레벨 수집 로직을 공용 순수 함수 **`bfs_traverse(start_nodes, get_neighbors, stop_target)`** 로 추상화해 `PATH`(무방향 이웃 콜백)와 `ANCESTORS`(부모 방향 이웃 콜백)가 그대로 재사용하며, `LOG`는 공용 `_compute_in_degrees(graph)`로 진입차수를 계산합니다.
-- **`LOG` (Kahn 위상 정렬):** `in_degree = 부모 수`가 0인 루트부터 꺼내며 자식 차수를 1씩 줄여 **부모가 항상 먼저** 출력됩니다. 동률 후보는 `(seq, hash)` 오름차순으로 안정적으로 결정합니다.
-- **`PATH` · `ANCESTORS` (공용 BFS 재사용):** `PATH`는 무방향 `bfs_traverse`로 최단 거리(`O(V+E)`)를 구하고, 동률 시 거리 레이어별 DP로 `hash1->hash2->...` 사전순 최소 경로를 선택하며 도달 불가 시 `No path`를 출력합니다. `ANCESTORS`는 부모 방향 `bfs_traverse`로 머지 다이아몬드 중복 없이 가까운 조상부터 전부 출력합니다.
-- **`SEARCH` (역색인):** 커밋 추가 즉시(Write-time) 메시지를 공백 분리·소문자 정규화·중복 제거해 `keyword_index`와 `author_index`(소문자 정규화)에 등록합니다. 커밋 10,000건 기준 전체 순회 `O(N×L)` 대비 **`O(1+K)`** 로 즉시 조회합니다.
+- **DAG & 이력 불변성:** 커밋은 부모 해시와 메타데이터로 SHA-1을 계산하는 **불변(Immutable) 스냅샷**입니다. 과거 수정이 불가하고 과거 부모만 참조해 사이클이 없으며, `MERGE`는 부모가 2개 이상이라 트리가 아닌 **DAG**입니다. (과거 수정 시 후손 참조 무결성 붕괴 / 사이클 시 위상 정렬 불가·무한 루프·해시 모순)
+- **탐색 공통화 (`traversal.py`):** 공용 **`bfs_traverse(start_nodes, get_neighbors, stop_target)`** 로 큐·방문·레벨 수집을 추상화해 `PATH`·`ANCESTORS`가 재사용하고, `LOG`는 공용 `_compute_in_degrees()`로 진입차수를 계산합니다.
+- **`LOG` / `PATH` / `ANCESTORS` / `SEARCH`:**
+  - `LOG`: Kahn 위상 정렬(`in_degree == 0`부터 출력, 동률 `(seq, hash)`) → 부모 항상 우선
+  - `PATH`: 무방향 `bfs_traverse`(`O(V+E)`) + 레벨 DP 사전순 최소 선택 (불가 시 `No path`)
+  - `ANCESTORS`: 부모 방향 `bfs_traverse` → 머지 중복 없이 가까운 조상부터 전부 출력
+  - `SEARCH`: 쓰기 시점 역색인(`keyword_index`, `author_index` 소문자 정규화) → 순회 `O(N×L)` 대비 **`O(1+K)`**
 
 ### 직접 구현 정렬 3종 & 실측 성능 (Python 3.12)
 
-| 알고리즘 | 평균 | 최악 | 안정 정렬 | `N=1,000` | `N=2,000` | `N=5,000` | 역할 |
+| 알고리즘 | 평균 | 최악 | 안정 | `N=1,000` | `N=2,000` | `N=5,000` | 역할 |
 | :--- | :---: | :---: | :---: | ---: | ---: | ---: | :--- |
 | **Merge Sort** | `O(N log N)` | `O(N log N)` | ✅ (`<=`) | 1.97 ms | 5.07 ms | 12.33 ms | `LOG --sort-by=date\|author` 기본 엔진 |
 | **Quick Sort** | `O(N log N)` | `O(N²)` | ❌ | 1.70 ms | 3.36 ms | 9.77 ms | 3-way + median-of-3 성능 비교 |
-| **Insertion Sort** | `O(N²)` | `O(N²)` | ✅ | 24.68 ms | **101.38 ms** | skipped (>3000) | 성능 대조군 |
+| **Insertion Sort** | `O(N²)` | `O(N²)` | ✅ | 24.68 ms | **101.38 ms** | skipped (>3000) | 성능 대조군 (`N>3000` 지연 방지) |
 
-> - `--sort-by=date` 키: `(timestamp, seq, hash)` / `--sort-by=author` 키: `(author.lower(), author, seq, hash)` — 안정 병합 정렬로 동점자 기존 순서 유지.  
-> - `skipped (>3000)`은 `O(N²)` 삽입 정렬의 시연 지연을 막기 위한 의도적 안전장치입니다.
+> 정렬 키: `date` = `(timestamp, seq, hash)` / `author` = `(author.lower(), author, seq, hash)` (안정 병합 정렬로 동점 순서 보존)
 
 ---
 
